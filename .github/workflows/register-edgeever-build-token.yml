@@ -1,0 +1,49 @@
+name: Register EdgeEver build token
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Register existing scoped token with Cloudflare Builds
+        env:
+          DEPLOY_TOKEN: ${{ secrets.EDGE_EVER_DEPLOY_TOKEN }}
+          SETUP_TOKEN: ${{ secrets.EDGE_EVER_BUILD_SETUP_TOKEN }}
+          ACCOUNT_ID: a4a6d5070c87b8fed373614709adf481
+        shell: python
+        run: |
+          import json, os, urllib.request, urllib.error
+          base = 'https://api.cloudflare.com/client/v4'
+          def api(path, token, payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              request = urllib.request.Request(base + path, data=data, headers={
+                  'Authorization': 'Bearer ' + token,
+                  'Content-Type': 'application/json',
+              })
+              try:
+                  with urllib.request.urlopen(request, timeout=60) as response:
+                      result = json.load(response)
+              except urllib.error.HTTPError as error:
+                  details = json.load(error)
+                  raise SystemExit('Cloudflare request failed: ' + str(error.code) + ' ' + json.dumps(details.get('errors', [])))
+              if not result.get('success'):
+                  raise SystemExit('Cloudflare request failed: ' + json.dumps(result.get('errors', [])))
+              return result['result']
+          deploy = os.environ['DEPLOY_TOKEN']
+          setup = os.environ['SETUP_TOKEN']
+          if not deploy or not setup:
+              raise SystemExit('Required repository secrets missing')
+          token_id = api('/user/tokens/verify', deploy)['id']
+          path = '/accounts/' + os.environ['ACCOUNT_ID'] + '/builds/tokens'
+          existing = api(path, setup)
+          if any(item.get('cloudflare_token_id') == token_id for item in existing):
+              print('Scoped EdgeEver deployment token is already registered.')
+          else:
+              api(path, setup, {
+                  'build_token_name': 'EdgeEver deployment',
+                  'build_token_secret': deploy,
+                  'cloudflare_token_id': token_id,
+              })
+              print('Scoped EdgeEver deployment token registered successfully.')
